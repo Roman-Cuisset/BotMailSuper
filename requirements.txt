@@ -1,8 +1,12 @@
-requests
+requests>=2.33.0,<3
 python-telegram-bot==20.7
-python-dotenv
+python-dotenv>=1.2.2,<2
 nest-asyncio
-flask
+Flask>=3.1.3,<4
+Werkzeug>=3.1.9,<4
 gunicorn
-cryptography==46.0.3
+cryptography>=50.0.0
 Markdown>=3.5,<4
+urllib3>=2.8.0,<3
+certifi>=2026.10.18
+anyio>=4.14.2,<5
