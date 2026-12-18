@@ -7,10 +7,19 @@ from telegram.ext import ContextTypes
 from database.db import get_db
 from utils.i18n import tr
 from utils.email_sender import log_action
+from handlers.user import check_maintenance
 from datetime import datetime, timezone
-from zoneinfo import ZoneInfo
+import html as html_lib
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import os
 import json
+
+def _get_app_tz():
+    tz_name = os.getenv("APP_TIMEZONE", "Europe/Paris")
+    try:
+        return ZoneInfo(tz_name)
+    except ZoneInfoNotFoundError:
+        return timezone.utc
 
 def check_vip(user_id):
     """Check if user is VIP"""
@@ -124,10 +133,10 @@ async def groups_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         
         group_list = []
         for g in groups:
-            group_list.append(f"👥 **{g['group_name']}** ({g['member_count']} members)")
+            group_list.append(f"👥 <b>{html_lib.escape(str(g['group_name']))}</b> ({g['member_count']} members)")
         
         message = tr("group_list", str(user_id), groups="\n".join(group_list))
-        await update.message.reply_text(message, parse_mode="Markdown")
+        await update.message.reply_text(message, parse_mode="HTML")
     except Exception as e:
         await update.message.reply_text(tr("error_generic", str(user_id), error=str(e)))
 
@@ -164,6 +173,7 @@ async def delgroup_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def schedule_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Schedule an email for later (VIP only)"""
+    if await check_maintenance(update, context): return
     user_id = update.effective_user.id
     log_action(f"📅 User {user_id} requested schedule email", user_id)
     
@@ -183,7 +193,7 @@ async def schedule_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     # Parse datetime (format: DD/MM/YYYY HH:MM)
     datetime_str = " ".join(context.args)
     try:
-        local_tz = ZoneInfo(os.getenv("APP_TIMEZONE", "Europe/Paris"))
+        local_tz = _get_app_tz()
         local_send_at = datetime.strptime(datetime_str, "%d/%m/%Y %H:%M").replace(tzinfo=local_tz)
         send_at = local_send_at.astimezone(timezone.utc)
     except ValueError:
@@ -245,14 +255,16 @@ async def scheduled_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await update.message.reply_text(tr("no_scheduled_emails", str(user_id)))
             return
         
+        local_tz = _get_app_tz()
         email_list = []
         for email in scheduled:
-            send_time = datetime.fromisoformat(email['send_at']).strftime("%d/%m %H:%M")
+            utc_dt = datetime.fromisoformat(email['send_at']).replace(tzinfo=timezone.utc)
+            send_time = utc_dt.astimezone(local_tz).strftime("%d/%m %H:%M")
             subject = email['subject'][:30] + "..." if email['subject'] and len(email['subject']) > 30 else email['subject'] or "(no subject)"
-            email_list.append(f"📅 **ID {email['id']}** → {email['recipient_email']}\n   _{subject}_ at {send_time}")
+            email_list.append(f"📅 <b>ID {email['id']}</b> → {html_lib.escape(str(email['recipient_email']))}\n   <i>{html_lib.escape(str(subject))}</i> at {send_time}")
         
         message = tr("scheduled_list", str(user_id), emails="\n\n".join(email_list))
-        await update.message.reply_text(message, parse_mode="Markdown")
+        await update.message.reply_text(message, parse_mode="HTML")
     except Exception as e:
         await update.message.reply_text(tr("error_generic", str(user_id), error=str(e)))
 
@@ -328,7 +340,7 @@ async def mystats_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         # Format top recipients
         top_list = []
         for i, r in enumerate(top_recipients, 1):
-            top_list.append(f"{i}. **{r['to_email']}** ({r['count']} emails)")
+            top_list.append(f"{i}. <b>{html_lib.escape(str(r['to_email']))}</b> ({r['count']} emails)")
         
         stats_text = tr("mystats_content", str(user_id),
             total=total,
@@ -337,7 +349,7 @@ async def mystats_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             top_recipients="\n".join(top_list) if top_list else "N/A"
         )
         
-        await update.message.reply_text(stats_text, parse_mode="Markdown")
+        await update.message.reply_text(stats_text, parse_mode="HTML")
     except Exception as e:
         await update.message.reply_text(tr("error_generic", str(user_id), error=str(e)))
 

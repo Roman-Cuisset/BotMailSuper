@@ -24,7 +24,7 @@ async def htmltemplate_command(update: Update, context: ContextTypes.DEFAULT_TYP
         [InlineKeyboardButton("📰 Newsletter", callback_data="htmltpl:newsletter")],
         [InlineKeyboardButton("✨ Minimal", callback_data="htmltpl:minimal")],
         [InlineKeyboardButton("📝 Markdown Simple", callback_data="htmltpl:markdown")],
-        [InlineKeyboardButton("❌ Annuler", callback_data="cancel")]
+        [InlineKeyboardButton("❌ Annuler", callback_data="cancel_send")]
     ]
     
     await update.message.reply_text(
@@ -75,8 +75,8 @@ async def handle_template_title(update: Update, context: ContextTypes.DEFAULT_TY
     if context.user_data.get("state") != "awaiting_template_title":
         return False
     
-    title = update.message.text
-    if title == "/skip":
+    title = (update.message.text or "").strip()
+    if not title or title == "/skip":
         title = "Message"
     
     context.user_data["template_title"] = title
@@ -93,8 +93,8 @@ async def handle_template_footer(update: Update, context: ContextTypes.DEFAULT_T
     if context.user_data.get("state") != "awaiting_template_footer":
         return False
     
-    footer = update.message.text
-    if footer == "/skip":
+    footer = (update.message.text or "").strip()
+    if not footer or footer == "/skip":
         footer = "Sent via Bot Mail Super"
     
     # Apply template

@@ -9,6 +9,7 @@ def init_db():
     with get_db() as conn:
         cursor = conn.cursor()
 
+        cursor.execute("PRAGMA journal_mode = WAL")
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS schema_migrations (
                 version INTEGER PRIMARY KEY,
@@ -87,6 +88,12 @@ def init_db():
         )
         cursor.execute(
             "CREATE INDEX IF NOT EXISTS idx_history_user_sent_at ON history(user_id, sent_at)"
+        )
+        cursor.execute(
+            "CREATE INDEX IF NOT EXISTS idx_history_status_updated ON history(status, updated_at)"
+        )
+        cursor.execute(
+            "CREATE INDEX IF NOT EXISTS idx_history_sent_at ON history(sent_at)"
         )
 
         cursor.execute("""
@@ -202,6 +209,7 @@ def init_db():
         cursor.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (1)")
         cursor.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (2)")
         cursor.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (3)")
+        cursor.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (4)")
         
         # User Emails table (Multi-Account) - Phase 2
         cursor.execute("""
@@ -218,6 +226,31 @@ def init_db():
             )
         """)
         
+        cursor.execute(
+            "CREATE INDEX IF NOT EXISTS idx_user_emails_user_primary "
+            "ON user_emails(user_id, is_primary)"
+        )
+        conn.commit()
+
+
+def delete_user_data(user_id):
+    """Atomically delete all personal data belonging to a user in FK-safe order."""
+    with get_db() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute("DELETE FROM history WHERE user_id = ?", (user_id,))
+        conn.execute("DELETE FROM scheduled_emails WHERE user_id = ?", (user_id,))
+        conn.execute(
+            "DELETE FROM group_members WHERE group_id IN "
+            "(SELECT id FROM contact_groups WHERE user_id = ?)",
+            (user_id,),
+        )
+        conn.execute("DELETE FROM contact_groups WHERE user_id = ?", (user_id,))
+        conn.execute("DELETE FROM contacts WHERE user_id = ?", (user_id,))
+        conn.execute("DELETE FROM templates WHERE user_id = ?", (user_id,))
+        conn.execute("DELETE FROM drafts WHERE user_id = ?", (user_id,))
+        conn.execute("DELETE FROM quick_shortcuts WHERE user_id = ?", (user_id,))
+        conn.execute("DELETE FROM user_emails WHERE user_id = ?", (user_id,))
+        conn.execute("DELETE FROM users WHERE user_id = ?", (user_id,))
         conn.commit()
 
 @contextmanager
@@ -227,7 +260,6 @@ def get_db():
     conn.row_factory = sqlite3.Row  # Access columns by name
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA busy_timeout = 10000")
-    conn.execute("PRAGMA journal_mode = WAL")
     try:
         yield conn
     finally:

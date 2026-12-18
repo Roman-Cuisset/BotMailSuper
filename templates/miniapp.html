@@ -4,67 +4,195 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <title>Bot Mail Super</title>
-    <link rel="stylesheet" href="static/css/miniapp.css?v=7">
+    <link rel="stylesheet" href="static/css/miniapp.css?v=8">
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
 </head>
 <body>
     <header class="topbar">
-        <div class="brand"><div class="brand-mark" aria-hidden="true">✉</div><div><strong>Bot Mail Super <span id="vip-star" class="vip-star" hidden>★ VIP</span></strong><span id="welcome">Prêt à envoyer</span></div></div>
-        <div class="quota"><span data-i18n="quota">Quota</span><strong id="quota">— / —</strong></div>
+        <div class="topbar-inner">
+            <div class="brand">
+                <img class="brand-logo" src="logo" alt="Bot Mail Super">
+                <div class="brand-text">
+                    <div class="brand-title-row">
+                        <strong>Bot Mail Super</strong>
+                        <span id="vip-star" class="vip-star" hidden>★ VIP</span>
+                    </div>
+                    <span id="welcome" class="brand-sub">Prêt à envoyer</span>
+                </div>
+            </div>
+            <div class="quota" aria-live="polite">
+                <span data-i18n="quota">Quota</span>
+                <strong id="quota">— / —</strong>
+            </div>
+        </div>
     </header>
 
     <main>
         <section class="view active" id="compose-view">
-            <div class="page-heading"><div class="heading-icon">✦</div><div><span>Nouveau message</span><h1>Composer</h1></div></div>
+            <div class="page-heading">
+                <div class="heading-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24"><path d="M4 6h16v12H4z"/><path d="m4 7 8 6 8-6"/></svg>
+                </div>
+                <div>
+                    <span>Nouveau message</span>
+                    <h1>Composer</h1>
+                </div>
+            </div>
             <form id="compose-form" class="card">
-                <label><span data-i18n="recipients">Destinataire(s)</span><div class="input-shell"><span data-i18n="to">À</span><input id="recipients" name="recipients" type="text" autocomplete="email" placeholder="nom@exemple.com" data-i18n-placeholder="emailPlaceholder" required></div></label>
-                <div id="contact-chips" class="chips"></div>
-                <label><span data-i18n="subject">Sujet</span><div class="input-shell"><span data-i18n="subjectShort">Objet</span><input id="subject" name="subject" type="text" maxlength="200" placeholder="De quoi s’agit-il ?" data-i18n-placeholder="subjectPlaceholder"></div></label>
-                <label><span data-i18n="message">Message</span><textarea id="body" name="body" rows="8" maxlength="50000" placeholder="Écrivez votre message…" data-i18n-placeholder="messagePlaceholder"></textarea></label>
-                <label class="file-label"><span class="file-copy"><b>Ajouter des fichiers</b><small>10 fichiers · 25 Mo maximum</small></span><span class="file-button">＋ Choisir</span><input id="attachments" name="attachments" type="file" multiple></label>
-                <div id="file-list" class="muted"></div>
-                <label id="anonymous-option" class="toggle-row" hidden><input id="anonymous" name="anonymous" type="checkbox" value="true"><span class="toggle"></span><span data-i18n="anonymous">Envoyer anonymement</span></label>
-                <div class="actions"><button type="button" class="secondary" id="save-draft">Enregistrer</button><button type="submit" class="primary" id="send-button"><span>Envoyer</span><b>↗</b></button></div>
+                <label class="field">
+                    <span class="field-label" data-i18n="recipients">Destinataire(s)</span>
+                    <div class="input-shell">
+                        <span class="input-prefix" data-i18n="to">À</span>
+                        <input id="recipients" name="recipients" type="text" autocomplete="email" inputmode="email" placeholder="nom@exemple.com" data-i18n-placeholder="emailPlaceholder" required>
+                    </div>
+                </label>
+                <div id="contact-chips" class="chips" aria-label="Contacts rapides"></div>
+                <label class="field">
+                    <span class="field-label" data-i18n="subject">Sujet</span>
+                    <div class="input-shell">
+                        <span class="input-prefix" data-i18n="subjectShort">Objet</span>
+                        <input id="subject" name="subject" type="text" maxlength="200" placeholder="De quoi s’agit-il ?" data-i18n-placeholder="subjectPlaceholder">
+                    </div>
+                </label>
+                <label class="field">
+                    <span class="field-label" data-i18n="message">Message</span>
+                    <textarea id="body" name="body" rows="7" maxlength="50000" placeholder="Écrivez votre message…" data-i18n-placeholder="messagePlaceholder"></textarea>
+                </label>
+                <label class="file-label">
+                    <span class="file-copy">
+                        <b>Ajouter des fichiers</b>
+                        <small>10 fichiers · 25 Mo maximum</small>
+                    </span>
+                    <span class="file-button">＋ Choisir</span>
+                    <input id="attachments" name="attachments" type="file" multiple>
+                </label>
+                <div id="file-bar" class="file-bar" hidden>
+                    <div id="file-list" class="file-list"></div>
+                    <button type="button" id="clear-files" class="link-btn" data-i18n="clearFiles">Effacer</button>
+                </div>
+                <label id="anonymous-option" class="toggle-row" hidden>
+                    <input id="anonymous" name="anonymous" type="checkbox" value="true">
+                    <span class="toggle"></span>
+                    <span data-i18n="anonymous">Envoyer anonymement</span>
+                </label>
+                <div class="actions">
+                    <button type="button" class="secondary" id="save-draft">Enregistrer</button>
+                    <button type="submit" class="primary" id="send-button"><span>Envoyer</span><b>↗</b></button>
+                </div>
             </form>
         </section>
 
         <section class="view" id="contacts-view">
-            <div class="section-title"><div><span>Carnet d’adresses</span><h2>Contacts</h2></div><button class="round" id="new-contact" aria-label="Ajouter un contact" data-i18n-aria="addContact">＋</button></div>
-            <input class="search" id="contact-search" placeholder="Rechercher un contact">
+            <div class="section-title">
+                <div><span>Carnet d’adresses</span><h2>Contacts</h2></div>
+                <button type="button" class="round" id="new-contact" aria-label="Ajouter un contact" data-i18n-aria="addContact">＋</button>
+            </div>
+            <input class="search" id="contact-search" type="search" placeholder="Rechercher un contact">
             <div id="contacts-list" class="list"></div>
         </section>
 
         <section class="view" id="drafts-view">
-            <div class="section-title"><div><span>Messages enregistrés</span><h2>Brouillons</h2></div></div>
+            <div class="section-title">
+                <div><span>Messages enregistrés</span><h2>Brouillons</h2></div>
+            </div>
             <div id="drafts-list" class="list"></div>
         </section>
 
         <section class="view" id="history-view">
-            <div class="section-title"><div><span>Activité récente</span><h2>Historique</h2></div></div>
+            <div class="section-title">
+                <div><span>Activité récente</span><h2>Historique</h2></div>
+            </div>
             <div id="history-list" class="list"></div>
         </section>
 
         <section class="view" id="account-view">
-            <div class="section-title"><div><span>Profil et envoi</span><h2>Compte</h2></div></div>
-            <div class="card account-card"><div class="avatar" id="avatar">B</div><div><strong id="account-name">Telegram</strong><p id="account-id"></p><span id="vip-account" class="vip-account" hidden>★ VIP</span></div></div>
-            <label class="card language-card"><span class="setting-icon">文</span><div><h3 id="language-title">Langue</h3><select id="language-select"><option value="en">English</option><option value="fr">Français</option><option value="ru">Русский</option></select></div></label>
-            <div class="card setting-card"><span class="setting-icon">✉</span><div><h3 data-i18n="smtp">Expéditeur SMTP</h3><div id="accounts-list" class="muted">Chargement…</div></div></div>
-            <div class="card setting-card"><span class="setting-icon limits-icon">10+</span><div><h3 data-i18n="limits">Limites d’envoi</h3><p id="limits-copy" data-i18n="limitsText">10 destinataires, 10 fichiers, 20 Mo par fichier et 25 Mo au total.</p></div></div>
+            <div class="section-title">
+                <div><span>Profil et envoi</span><h2>Compte</h2></div>
+            </div>
+            <div class="card account-card">
+                <div class="avatar" id="avatar">B</div>
+                <div class="account-meta">
+                    <strong id="account-name">Telegram</strong>
+                    <p id="account-id"></p>
+                    <span id="vip-account" class="vip-account" hidden>★ VIP</span>
+                </div>
+            </div>
+            <label class="card language-card">
+                <span class="setting-icon" aria-hidden="true">文</span>
+                <div class="setting-body">
+                    <h3 id="language-title">Langue</h3>
+                    <select id="language-select">
+                        <option value="en">English</option>
+                        <option value="fr">Français</option>
+                        <option value="ru">Русский</option>
+                    </select>
+                </div>
+            </label>
+            <div class="card setting-card">
+                <span class="setting-icon" aria-hidden="true">✉</span>
+                <div class="setting-body">
+                    <h3 data-i18n="smtp">Expéditeur SMTP</h3>
+                    <div id="accounts-list" class="muted">Chargement…</div>
+                </div>
+            </div>
+            <div class="card setting-card">
+                <span class="setting-icon limits-icon" aria-hidden="true">10+</span>
+                <div class="setting-body">
+                    <h3 data-i18n="limits">Limites d’envoi</h3>
+                    <p id="limits-copy" data-i18n="limitsText">10 destinataires, 10 fichiers, 20 Mo par fichier et 25 Mo au total.</p>
+                </div>
+            </div>
         </section>
     </main>
 
-    <nav>
-        <button class="active" data-view="compose"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4Z"/></svg><span>Écrire</span></button>
-        <button data-view="contacts"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg><span>Contacts</span></button>
-        <button data-view="drafts"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8ZM14 2v6h6M8 13h8M8 17h6"/></svg><span>Brouillons</span></button>
-        <button data-view="history"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span>Activité</span></button>
-        <button data-view="account"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg><span>Compte</span></button>
+    <nav aria-label="Navigation principale">
+        <button type="button" class="active" data-view="compose"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4Z"/></svg><span>Écrire</span></button>
+        <button type="button" data-view="contacts"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg><span>Contacts</span></button>
+        <button type="button" data-view="drafts"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8ZM14 2v6h6M8 13h8M8 17h6"/></svg><span>Brouillons</span></button>
+        <button type="button" data-view="history"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span>Activité</span></button>
+        <button type="button" data-view="account"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg><span>Compte</span></button>
     </nav>
 
-    <dialog id="contact-dialog"><form id="contact-form" method="dialog"><input name="id" type="hidden"><h3 id="contact-dialog-title">Nouveau contact</h3><label><span data-i18n="name">Nom</span><input name="name" maxlength="80" required></label><label><span data-i18n="email">E-mail</span><input name="email" type="email" required></label><div class="actions"><button type="button" class="secondary close-dialog" data-i18n="cancel">Annuler</button><button class="primary" value="save" data-i18n="save">Enregistrer</button></div></form></dialog>
-    <dialog id="draft-dialog"><form id="draft-form" method="dialog"><h3 data-i18n="draftName">Nom du brouillon</h3><label><span data-i18n="name">Nom</span><input name="name" maxlength="80" required></label><div class="actions"><button type="button" class="secondary close-dialog" data-i18n="cancel">Annuler</button><button class="primary" value="save" data-i18n="save">Enregistrer</button></div></form></dialog>
-    <dialog id="history-dialog"><div class="dialog-content"><h3 id="history-title"></h3><p id="history-meta"></p><pre id="history-body"></pre><div id="history-attachments"></div><button type="button" class="secondary close-dialog" data-i18n="close">Fermer</button></div></dialog>
-    <div id="toast" role="status"></div>
-    <script src="static/js/miniapp.js?v=7"></script>
+    <dialog id="contact-dialog">
+        <form id="contact-form" method="dialog">
+            <input name="id" type="hidden">
+            <h3 id="contact-dialog-title">Nouveau contact</h3>
+            <label class="field"><span class="field-label" data-i18n="name">Nom</span><input name="name" maxlength="80" required></label>
+            <label class="field"><span class="field-label" data-i18n="email">E-mail</span><input name="email" type="email" inputmode="email" required></label>
+            <div class="actions">
+                <button type="button" class="secondary close-dialog" data-i18n="cancel">Annuler</button>
+                <button type="submit" class="primary" value="save" data-i18n="save">Enregistrer</button>
+            </div>
+        </form>
+    </dialog>
+
+    <dialog id="draft-dialog">
+        <form id="draft-form" method="dialog">
+            <h3 data-i18n="draftName">Nom du brouillon</h3>
+            <label class="field"><span class="field-label" data-i18n="name">Nom</span><input name="name" maxlength="80" required></label>
+            <div class="actions">
+                <button type="button" class="secondary close-dialog" data-i18n="cancel">Annuler</button>
+                <button type="submit" class="primary" value="save" data-i18n="save">Enregistrer</button>
+            </div>
+        </form>
+    </dialog>
+
+    <dialog id="history-dialog">
+        <div class="dialog-content">
+            <div class="dialog-head">
+                <h3 id="history-title"></h3>
+                <span id="history-status-badge" class="status"></span>
+            </div>
+            <p id="history-meta" class="history-meta"></p>
+            <pre id="history-body"></pre>
+            <div id="history-attachments" class="muted"></div>
+            <div class="dialog-footer">
+                <button type="button" class="secondary close-dialog" data-i18n="close">Fermer</button>
+            </div>
+        </div>
+    </dialog>
+
+    <div id="toast" role="status" aria-live="polite"></div>
+    <script src="static/js/miniapp.js?v=8"></script>
 </body>
 </html>

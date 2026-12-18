@@ -134,7 +134,9 @@ async def history_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(tr("no_history_user", str(user_id)))
         return
 
-    msg = "\n\n".join([f"{'❌' if h['status'] == 'failed' else '📨'} {h['sent_at']}\nTo: {h['to_email']}\n{h['subject'] or '—'}" for h in history])
+    def _icon(status):
+        return "❌" if status == "failed" else ("⚠️" if status == "uncertain" else "📨")
+    msg = "\n\n".join([f"{_icon(h['status'])} {h['sent_at']}\nTo: {h['to_email']}\n{h['subject'] or '—'}" for h in history])
     await update.message.reply_text(tr("history_header", str(user_id)) + msg)
 
 async def cancel_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -193,6 +195,7 @@ async def deletedata_command(update: Update, context: ContextTypes.DEFAULT_TYPE)
 
 async def addcontact_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if await check_maintenance(update, context): return
+    ensure_user(update.effective_user)
     user_id = update.effective_user.id
     
     if len(context.args) < 2:
@@ -267,6 +270,7 @@ async def process_collected_media(media_group_id: str, user_id: int, context: Co
     # Collect all attachments and captions from the group
     text_parts = []
     attachments = []
+    total_bytes = 0
     
     for msg in messages:
         if msg.caption and msg.caption not in text_parts:
@@ -275,19 +279,29 @@ async def process_collected_media(media_group_id: str, user_id: int, context: Co
         if msg.document:
             file = await msg.document.get_file()
             file_bytes = await file.download_as_bytearray()
-            attachments.append((msg.document.file_name, file_bytes))
+            if len(file_bytes) > MAX_ATTACHMENT_BYTES or total_bytes + len(file_bytes) > MAX_TOTAL_ATTACHMENT_BYTES:
+                await messages[0].reply_text("❌ Pièces jointes trop volumineuses (25 Mo maximum au total).")
+                return
+            total_bytes += len(file_bytes)
+            attachments.append((msg.document.file_name or "document", file_bytes))
         
         if msg.photo:
             largest_photo = msg.photo[-1]
             file = await largest_photo.get_file()
             file_bytes = await file.download_as_bytearray()
+            if len(file_bytes) > MAX_ATTACHMENT_BYTES or total_bytes + len(file_bytes) > MAX_TOTAL_ATTACHMENT_BYTES:
+                await messages[0].reply_text("❌ Pièces jointes trop volumineuses (25 Mo maximum au total).")
+                return
+            total_bytes += len(file_bytes)
             # Use unique filename for each photo
             filename = f"photo_{msg.photo[-1].file_unique_id}.jpg"
             attachments.append((filename, file_bytes))
     
     text = "\n".join(text_parts)
     
-    # Store in context
+    # Store in context (clear any stale key/subject from previous flow)
+    context.user_data.pop("delivery_request_key", None)
+    context.user_data.pop("email_subject", None)
     context.user_data["text"] = text
     context.user_data["attachments"] = attachments
     
@@ -352,7 +366,10 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     # Check if user is adding a note
     if context.user_data.get("awaiting_note"):
-        note = update.message.text.strip()
+        note = (update.message.text or "").strip()
+        if not note:
+            await update.message.reply_text("❌ Merci d'envoyer un texte pour la note, ou /cancel.")
+            return
         context.user_data["awaiting_note"] = False
         
         # Append note to existing text
@@ -417,20 +434,28 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.message.document:
         file = await update.message.document.get_file()
         file_bytes = await file.download_as_bytearray()
-        attachments.append((update.message.document.file_name, file_bytes))
+        if len(file_bytes) > MAX_ATTACHMENT_BYTES:
+            await update.message.reply_text("❌ Cette pièce jointe dépasse la limite de 20 Mo.")
+            return
+        attachments.append((update.message.document.file_name or "document", file_bytes))
         if update.message.caption: text_parts.append(update.message.caption)
             
     if update.message.photo:
         largest_photo = update.message.photo[-1]
         file = await largest_photo.get_file()
         file_bytes = await file.download_as_bytearray()
+        if len(file_bytes) > MAX_ATTACHMENT_BYTES:
+            await update.message.reply_text("❌ Cette pièce jointe dépasse la limite de 20 Mo.")
+            return
         attachments.append(("photo.jpg", file_bytes))
         if update.message.caption: text_parts.append(update.message.caption)
 
     text = "\n".join(text_parts)
     
     if text.strip() or attachments:
-        # Store message data
+        # Store message data (clear any stale key/subject from previous flow)
+        context.user_data.pop("delivery_request_key", None)
+        context.user_data.pop("email_subject", None)
         context.user_data["text"] = text
         context.user_data["attachments"] = attachments
         
@@ -445,6 +470,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def trigger_send_flow(user_id, text, attachments, context):
     """Start recipient selection for reusable content such as a template."""
+    context.user_data.pop("delivery_request_key", None)
     context.user_data["text"] = text
     context.user_data["attachments"] = attachments
     markup, _, _, _ = contact_keyboard(user_id)

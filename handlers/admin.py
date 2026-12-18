@@ -3,30 +3,9 @@ from telegram.ext import ContextTypes
 from config import ADMIN_IDS
 from utils.i18n import tr
 from utils.email_sender import log_action
-from utils.state import set_maintenance_mode
+from utils.state import get_maintenance_mode, set_maintenance_mode
 from database.db import get_db
-from datetime import datetime
-
-# Global variable for maintenance mode (needs to be shared or stored in DB/Redis)
-# For now, we import it from config but we can't change it there easily if it's immutable.
-# In main_pro.py it was a global variable.
-# We will use a mutable container or a database setting for maintenance mode in the future.
-# For this refactor, we'll keep it simple and assume it's managed in the main state or here.
-
-# Maintenance mode is now stored in DB
-def get_maintenance_mode():
-    try:
-        with get_db() as conn:
-            row = conn.execute("SELECT value FROM settings WHERE key = 'maintenance_mode'").fetchone()
-            return row['value'] == '1' if row else False
-    except Exception:
-        return False
-
-def set_maintenance_mode(value):
-    val_str = '1' if value else '0'
-    with get_db() as conn:
-        conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('maintenance_mode', ?)", (val_str,))
-        conn.commit()
+from datetime import datetime, timezone
 
 async def admin_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = update.effective_user.id
@@ -57,7 +36,11 @@ async def ban_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
         target_id = int(context.args[0])
         with get_db() as conn:
-            conn.execute("UPDATE users SET is_blacklisted = 1 WHERE user_id = ?", (target_id,))
+            conn.execute(
+                "INSERT INTO users (user_id, is_blacklisted) VALUES (?, 1) "
+                "ON CONFLICT(user_id) DO UPDATE SET is_blacklisted = 1",
+                (target_id,),
+            )
             conn.commit()
         await update.message.reply_text(tr("user_banned", str(user_id), user_id=target_id))
     except ValueError:
@@ -78,7 +61,11 @@ async def unban_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
         target_id = int(context.args[0])
         with get_db() as conn:
-            conn.execute("UPDATE users SET is_blacklisted = 0 WHERE user_id = ?", (target_id,))
+            conn.execute(
+                "INSERT INTO users (user_id, is_blacklisted) VALUES (?, 0) "
+                "ON CONFLICT(user_id) DO UPDATE SET is_blacklisted = 0",
+                (target_id,),
+            )
             conn.commit()
         await update.message.reply_text(tr("user_unbanned", str(user_id), user_id=target_id))
     except ValueError:
@@ -99,7 +86,11 @@ async def setvip_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
         target_id = int(context.args[0])
         with get_db() as conn:
-            conn.execute("UPDATE users SET is_vip = 1 WHERE user_id = ?", (target_id,))
+            conn.execute(
+                "INSERT INTO users (user_id, is_vip) VALUES (?, 1) "
+                "ON CONFLICT(user_id) DO UPDATE SET is_vip = 1",
+                (target_id,),
+            )
             conn.commit()
         await update.message.reply_text(f"✅ User {target_id} is now VIP!")
     except ValueError:
@@ -120,7 +111,11 @@ async def removevip_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
         target_id = int(context.args[0])
         with get_db() as conn:
-            conn.execute("UPDATE users SET is_vip = 0 WHERE user_id = ?", (target_id,))
+            conn.execute(
+                "INSERT INTO users (user_id, is_vip) VALUES (?, 0) "
+                "ON CONFLICT(user_id) DO UPDATE SET is_vip = 0",
+                (target_id,),
+            )
             conn.commit()
         await update.message.reply_text(f"✅ User {target_id} VIP status removed.")
     except ValueError:
@@ -184,10 +179,10 @@ async def stats_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         total = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
         blacklisted = conn.execute("SELECT COUNT(*) FROM users WHERE is_blacklisted = 1").fetchone()[0]
         
-        # Advanced stats
-        today = datetime.now().strftime("%Y-%m-%d")
-        daily_row = conn.execute("SELECT message_count FROM daily_stats WHERE date = ?", (today,)).fetchone()
-        daily_count = daily_row['message_count'] if daily_row else 0
+        today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        daily_count = conn.execute(
+            "SELECT COUNT(*) FROM history WHERE date(sent_at) = date('now')"
+        ).fetchone()[0]
         
         # Active users (last 24h) - requires adding last_active to users table or inferring from history
         # For now, let's count users who sent a message today from history
@@ -250,9 +245,11 @@ async def broadcast_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             
     log_action(f"✅ Broadcast finished. Sent: {len(sent_ids)}, Failed: {len(failed_ids)}")
     
-    report = f"✅ Broadcast finished.\n\n"
-    report += f"📤 <b>Sent ({len(sent_ids)}):</b>\n{', '.join(map(str, sent_ids))}\n\n"
-    report += f"❌ <b>Failed ({len(failed_ids)}):</b>\n{', '.join(map(str, failed_ids))}"
+    sent_preview = ", ".join(map(str, sent_ids[:50])) + (" ..." if len(sent_ids) > 50 else "")
+    failed_preview = ", ".join(map(str, failed_ids[:50])) + (" ..." if len(failed_ids) > 50 else "")
+    report = "✅ Broadcast finished.\n\n"
+    report += f"📤 <b>Sent ({len(sent_ids)}):</b>\n{sent_preview}\n\n"
+    report += f"❌ <b>Failed ({len(failed_ids)}):</b>\n{failed_preview}"
     
     await update.message.reply_text(report, parse_mode="HTML")
 

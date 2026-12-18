@@ -11,10 +11,14 @@ from mini_app import register_mini_app
 
 load_dotenv("secrets.env")
 
+secret_key = os.getenv("WEB_SECRET_KEY") or os.getenv("SECRET_KEY")
+if not secret_key:
+    raise RuntimeError("WEB_SECRET_KEY or SECRET_KEY must be configured")
+
 app = Flask(__name__)
 app.config.update(
     MAX_CONTENT_LENGTH=26 * 1024 * 1024,
-    SECRET_KEY=os.getenv("WEB_SECRET_KEY") or os.getenv("SECRET_KEY"),
+    SECRET_KEY=secret_key,
 )
 init_db()
 register_mini_app(app)

@@ -2,8 +2,8 @@ from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import ContextTypes
 from config import ADMIN_IDS  
 from utils.i18n import tr
-from utils.email_sender import send_email_async, log_action
-from database.db import get_db
+from utils.email_sender import DeliveryResult, log_action, send_email_detailed_async
+from database.db import delete_user_data, get_db
 from datetime import datetime
 from collections import defaultdict, deque
 from time import monotonic
@@ -11,6 +11,7 @@ import json
 import uuid
 from config import MAX_MESSAGES_PER_MINUTE
 from utils.delivery import DeliveryLimitError, mark_delivery, mark_sending, reserve_delivery
+from utils.state import get_maintenance_mode
 
 
 recent_sends = defaultdict(deque)
@@ -34,13 +35,7 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await query.answer()
 
     if query.data == "confirm_delete_data":
-        with get_db() as conn:
-            conn.execute("BEGIN IMMEDIATE")
-            # History and scheduled rows predate cascading foreign keys.
-            conn.execute("DELETE FROM history WHERE user_id=?", (user_id,))
-            conn.execute("DELETE FROM scheduled_emails WHERE user_id=?", (user_id,))
-            conn.execute("DELETE FROM users WHERE user_id=?", (user_id,))
-            conn.commit()
+        delete_user_data(user_id)
         context.user_data.clear()
         await query.edit_message_text("✅ Toutes vos données ont été supprimées.")
         return
@@ -51,8 +46,14 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 "SELECT to_email, sent_at, status FROM history WHERE user_id = ? ORDER BY id DESC LIMIT 5",
                 (user_id,),
             ).fetchall()
+        def _status_icon(status):
+            if status in {"sent", "accepted"}:
+                return "✅"
+            if status == "uncertain":
+                return "⚠️"
+            return "❌"
         message = "🕓 Derniers envois :\n\n" + ("\n".join(
-            f"{'✅' if row['status'] == 'sent' else '❌'} {row['to_email']} · {row['sent_at']}" for row in rows
+            f"{_status_icon(row['status'])} {row['to_email']} · {row['sent_at']}" for row in rows
         ) if rows else "Aucun historique.")
         await query.edit_message_text(message)
         return
@@ -106,8 +107,15 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     # Language selection
     if query.data.startswith("lang:"):
         code = query.data.split(":", 1)[1]
+        if code not in {"en", "fr", "ru"}:
+            await query.edit_message_text("❌ Unsupported language.")
+            return
         with get_db() as conn:
-            conn.execute("UPDATE users SET lang = ? WHERE user_id = ?", (code, user_id))
+            conn.execute(
+                "INSERT INTO users (user_id, username, lang) VALUES (?, ?, ?) "
+                "ON CONFLICT(user_id) DO UPDATE SET lang = excluded.lang",
+                (user_id, query.from_user.username, code),
+            )
             conn.commit()
         
         log_action(f"🌐 User {user_id} changed language to {code}", user_id)
@@ -140,11 +148,15 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     # Email selection
     if query.data.startswith("email:"):
+        from handlers.user import is_valid_email
         email = query.data.split(":", 1)[1]
         if email == "other":
             context.user_data["awaiting_email"] = True
             await query.edit_message_text(tr("enter_email", str(user_id)))
         else:
+            if not is_valid_email(email):
+                await query.edit_message_text("❌ Adresse e-mail invalide.")
+                return
             context.user_data["selected_email"] = email
             log_action("📧 Recipient selected", user_id)
             await query.edit_message_text(tr("email_selected", str(user_id), email=email))
@@ -153,6 +165,9 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     # Confirm send
     if query.data in {"confirm_send", "retry_send"}:
+        if get_maintenance_mode() and user_id not in ADMIN_IDS:
+            await query.edit_message_text(tr("maintenance_msg", str(user_id)))
+            return
         content = context.user_data
         if "text" not in content and "attachments" not in content:
              await query.edit_message_text(tr("no_message_to_send", str(user_id)))
@@ -166,15 +181,9 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await query.edit_message_text(tr("no_message_to_send", str(user_id)))
             return
 
-        # Enforce both the per-minute abuse limit and the configured daily user quota.
         with get_db() as conn:
-            row = conn.execute("SELECT is_vip, quota FROM users WHERE user_id = ?", (user_id,)).fetchone()
-            is_vip = row['is_vip'] if row else False
-            quota = row['quota'] if row else 20
-            sent_today = conn.execute(
-                "SELECT COUNT(*) FROM history WHERE user_id = ? AND status IN ('sent', 'accepted') AND date(sent_at) = date('now')",
-                (user_id,),
-            ).fetchone()[0]
+            row = conn.execute("SELECT is_vip FROM users WHERE user_id = ?", (user_id,)).fetchone()
+            is_vip = bool(row["is_vip"]) if row else False
         if not is_vip and not send_allowed(user_id):
             await query.edit_message_text("❌ Trop d'envois en une minute. Réessayez dans quelques instants.")
             return
@@ -188,23 +197,31 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             history_id, previous_status, duplicate = reserve_delivery(
                 user_id, to, subject, text, attachments, request_key
             )
+            if duplicate and previous_status in {"queued", "sending", "accepted", "sent", "uncertain"}:
+                await query.edit_message_text(tr("delivery_already_handled", str(user_id)))
+                return
+            if duplicate:  # A deliberate retry after a failed SMTP attempt.
+                request_key = uuid.uuid4().hex
+                content["delivery_request_key"] = request_key
+                history_id, _, _ = reserve_delivery(user_id, to, subject, text, attachments, request_key)
         except DeliveryLimitError as exc:
             await query.edit_message_text(f"❌ {exc}")
             return
-        if duplicate and previous_status in {"queued", "sending", "accepted", "sent"}:
-            await query.edit_message_text("ℹ️ Cet envoi a déjà été pris en compte.")
-            return
-        if duplicate:  # A deliberate retry after a failed SMTP attempt.
-            request_key = uuid.uuid4().hex
-            content["delivery_request_key"] = request_key
-            history_id, _, _ = reserve_delivery(user_id, to, subject, text, attachments, request_key)
-            
-        await query.edit_message_text("⏳ Envoi en cours…")
+
+        await query.edit_message_text(tr("delivery_sending", str(user_id)))
         if not mark_sending(history_id):
-            await query.edit_message_text("ℹ️ Cet envoi est déjà en cours.")
+            await query.edit_message_text(tr("delivery_in_progress", str(user_id)))
             return
-        success = await send_email_async(to, subject, text, attachments, sender_user=query.from_user, is_vip=is_vip)
-        mark_delivery(history_id, success, "SMTP failure" if not success else "")
+        result = await send_email_detailed_async(to, subject, text, attachments, sender_user=query.from_user, is_vip=is_vip)
+        if isinstance(result, DeliveryResult):
+            success = result.accepted
+            err_msg = result.error
+            permanent = result.permanent
+        else:
+            success = bool(result)
+            err_msg = "" if success else "SMTP failure"
+            permanent = False
+        mark_delivery(history_id, success, err_msg, permanent=permanent)
         
         if success:
             log_action("✅ Email accepted by SMTP", user_id)
@@ -219,7 +236,7 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     # Cancel send
-    if query.data == "cancel_send":
+    if query.data in {"cancel_send", "cancel"}:
         context.user_data.clear()
         await query.edit_message_text(tr("operation_cancelled", str(user_id)))
         return

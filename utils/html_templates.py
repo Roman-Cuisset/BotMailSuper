@@ -2,6 +2,7 @@
 HTML Email Templates - Phase 4
 Converts Markdown to HTML for rich email formatting
 """
+import html as html_lib
 import markdown
 import re
 
@@ -161,11 +162,18 @@ def apply_template(text, template_name='minimal', title='', footer=''):
     # Apply template
     return get_template(
         template_name,
-        title=title or 'Message',
+        title=html_lib.escape(str(title or 'Message')),
         content=content_html,
-        footer=footer or 'Sent via Bot Mail Super'
+        footer=html_lib.escape(str(footer or 'Sent via Bot Mail Super'))
     )
 
+_HTML_TAG_RE = re.compile(
+    r"<\s*/?\s*(?:!doctype|html|head|body|div|p|br|hr|span|a|b|i|u|em|strong|"
+    r"h[1-6]|ul|ol|li|table|thead|tbody|tr|td|th|blockquote|pre|code|style|img|script)\b[^>]*>",
+    re.IGNORECASE,
+)
+
+
 def is_html(text):
-    """Check if text contains HTML"""
-    return bool(re.search(r'<[^>]+>', text))
+    """Check if text contains recognizable HTML markup (not plain-text angle brackets)."""
+    return bool(_HTML_TAG_RE.search(text or ""))

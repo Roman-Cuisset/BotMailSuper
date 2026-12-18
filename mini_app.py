@@ -14,11 +14,12 @@ import time
 from flask import jsonify, render_template, request
 from werkzeug.utils import secure_filename
 
-from config import MAX_ATTACHMENT_BYTES, MAX_TOTAL_ATTACHMENT_BYTES
-from database.db import get_db
+from config import ADMIN_IDS, MAX_ATTACHMENT_BYTES, MAX_TOTAL_ATTACHMENT_BYTES
+from database.db import delete_user_data, get_db
 from handlers.user import is_valid_email
-from utils.email_sender import send_email
-from utils.delivery import DeliveryLimitError, mark_delivery, mark_sending, reserve_delivery
+from utils.email_sender import DeliveryResult, send_email, send_email_detailed
+from utils.delivery import COUNTED_STATUSES, DeliveryLimitError, mark_delivery, mark_sending, reserve_delivery
+from utils.state import get_maintenance_mode
 
 
 MAX_INIT_DATA_AGE = 24 * 60 * 60
@@ -82,6 +83,11 @@ def telegram_auth(view):
     return wrapped
 
 
+def _normalize_lang(code):
+    raw = str(code or "").split("-", 1)[0].split("_", 1)[0].lower()
+    return raw if raw in {"en", "fr", "ru"} else "en"
+
+
 def _ensure_user(telegram_user):
     with get_db() as conn:
         conn.execute(
@@ -90,22 +96,23 @@ def _ensure_user(telegram_user):
             (
                 telegram_user["id"],
                 telegram_user.get("username"),
-                telegram_user.get("language_code") or "en",
+                _normalize_lang(telegram_user.get("language_code")),
             ),
         )
         conn.commit()
 
 
 def _user_limits(user_id):
+    placeholders = ",".join("?" for _ in COUNTED_STATUSES)
     with get_db() as conn:
         row = conn.execute(
             "SELECT quota, is_vip, is_blacklisted FROM users WHERE user_id = ?",
             (user_id,),
         ).fetchone()
         sent_today = conn.execute(
-            """SELECT COUNT(*) FROM history
-               WHERE user_id = ? AND status IN ('sent', 'accepted') AND date(sent_at) = date('now')""",
-            (user_id,),
+            f"""SELECT COUNT(*) FROM history
+               WHERE user_id = ? AND status IN ({placeholders}) AND date(sent_at) = date('now')""",
+            (user_id, *COUNTED_STATUSES),
         ).fetchone()[0]
     result = dict(row) | {"sent_today": sent_today}
     # VIP is advertised by the bot as having no sending quota.
@@ -296,12 +303,7 @@ def register_mini_app(app):
         confirmation = (request.get_json(silent=True) or {}).get("confirmation")
         if confirmation != "DELETE":
             return jsonify(error="Confirmation DELETE requise"), 400
-        with get_db() as conn:
-            conn.execute("BEGIN IMMEDIATE")
-            conn.execute("DELETE FROM history WHERE user_id=?", (user_id,))
-            conn.execute("DELETE FROM scheduled_emails WHERE user_id=?", (user_id,))
-            conn.execute("DELETE FROM users WHERE user_id=?", (user_id,))
-            conn.commit()
+        delete_user_data(user_id)
         return jsonify(ok=True)
 
     @app.route("/api/miniapp/send", methods=["POST"])
@@ -310,15 +312,19 @@ def register_mini_app(app):
         telegram_user = request.telegram_user
         _ensure_user(telegram_user)
         user_id = telegram_user["id"]
+        if get_maintenance_mode() and user_id not in ADMIN_IDS:
+            return jsonify(error="Service temporairement en maintenance"), 503
         limits = _user_limits(user_id)
         if limits["is_blacklisted"]:
             return jsonify(error="Votre compte est bloqué"), 403
 
-        recipients = [
+        raw_recipients = [
             item.strip().lower()
             for item in request.form.get("recipients", "").replace(";", ",").split(",")
             if item.strip()
         ]
+        # Deduplicate while preserving order.
+        recipients = list(dict.fromkeys(raw_recipients))
         recipient_limit = VIP_MAX_RECIPIENTS if limits["is_vip"] else MAX_RECIPIENTS
         if not recipients or len(recipients) > recipient_limit or any(not is_valid_email(item) for item in recipients):
             return jsonify(error=f"Indiquez entre 1 et {recipient_limit} adresses valides"), 400
@@ -366,7 +372,7 @@ def register_mini_app(app):
             if not mark_sending(history_id):
                 results.append({"email": recipient, "status": "sending", "duplicate": True})
                 continue
-            success = send_email(
+            outcome = send_email(
                 recipient,
                 subject,
                 body,
@@ -375,11 +381,21 @@ def register_mini_app(app):
                 is_vip=bool(limits["is_vip"]),
                 anonymous=anonymous,
             )
+            if isinstance(outcome, DeliveryResult):
+                success = outcome.accepted
+                err_msg = outcome.error
+                permanent = outcome.permanent
+            else:
+                success = bool(outcome)
+                err_msg = "" if success else "Échec SMTP"
+                permanent = False
             status = "accepted" if success else "failed"
-            mark_delivery(history_id, success, "Échec SMTP" if not success else "")
+            mark_delivery(history_id, success, err_msg, permanent=permanent)
             results.append({"email": recipient, "status": status})
         if any(item["status"] == "rejected" for item in results):
             status_code = 429
+        elif all(item["status"] in {"accepted", "sent", "queued", "sending"} for item in results):
+            status_code = 200
         else:
-            status_code = 200 if all(item["status"] in {"accepted", "sent"} or item.get("duplicate") for item in results) else 502
+            status_code = 502
         return jsonify(results=results), status_code

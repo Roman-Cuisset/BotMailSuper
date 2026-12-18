@@ -2,17 +2,20 @@
 Weekly Report Generator
 Generates usage statistics and sends email reports
 """
-import sys
-import os
+from datetime import datetime, timedelta, timezone
+from email.message import EmailMessage
+import html as html_lib
 import logging
+import os
+import smtplib
+import ssl
+import sys
+
 # Add parent directory to path for imports
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from datetime import datetime, timedelta
-from database.db import get_db
-import smtplib
-from email.message import EmailMessage
 from dotenv import load_dotenv
+from database.db import get_db
 
 load_dotenv("secrets.env")
 EMAIL_SENDER = os.getenv("EMAIL_SENDER")
@@ -20,70 +23,68 @@ EMAIL_PASSWORD = os.getenv("EMAIL_PASSWORD")
 ADMIN_EMAIL = os.getenv("ADMIN_EMAIL", EMAIL_SENDER)
 SMTP_HOST = os.getenv("SMTP_HOST", "smtp.gmail.com")
 SMTP_PORT = int(os.getenv("SMTP_PORT", "465"))
+SMTP_TIMEOUT = int(os.getenv("SMTP_TIMEOUT", "30"))
 
-# Setup logging
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
+
 def get_weekly_stats():
     """Get statistics for the past week"""
-    week_ago = (datetime.now() - timedelta(days=7)).strftime('%Y-%m-%d')
-    
+    now_utc = datetime.now(timezone.utc)
+    week_ago = (now_utc - timedelta(days=7)).strftime("%Y-%m-%d")
+
     with get_db() as conn:
-        # Total emails sent this week
-        total_emails = conn.execute("""
-            SELECT COUNT(*) FROM history 
-            WHERE sent_at >= ?
-        """, (week_ago,)).fetchone()[0]
-        
-        # Active users (sent at least one email)
-        active_users = conn.execute("""
-            SELECT COUNT(DISTINCT user_id) FROM history 
-            WHERE sent_at >= ?
-        """, (week_ago,)).fetchone()[0]
-        
-        # VIP activity
-        vip_emails = conn.execute("""
+        total_emails = conn.execute(
+            "SELECT COUNT(*) FROM history WHERE sent_at >= ?", (week_ago,)
+        ).fetchone()[0]
+        active_users = conn.execute(
+            "SELECT COUNT(DISTINCT user_id) FROM history WHERE sent_at >= ?", (week_ago,)
+        ).fetchone()[0]
+        vip_emails = conn.execute(
+            """
             SELECT COUNT(*) FROM history h
             JOIN users u ON h.user_id = u.user_id
             WHERE h.sent_at >= ? AND u.is_vip = 1
-        """, (week_ago,)).fetchone()[0]
-        
-        # Top recipients
-        top_recipients = conn.execute("""
+            """,
+            (week_ago,),
+        ).fetchone()[0]
+        top_recipients = conn.execute(
+            """
             SELECT to_email, COUNT(*) as count
             FROM history
             WHERE sent_at >= ?
             GROUP BY to_email
             ORDER BY count DESC
             LIMIT 5
-        """, (week_ago,)).fetchall()
-        
-        # Total users
+            """,
+            (week_ago,),
+        ).fetchall()
         total_users = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
         vip_users = conn.execute("SELECT COUNT(*) FROM users WHERE is_vip = 1").fetchone()[0]
-        
+
     return {
-        'total_emails': total_emails,
-        'active_users': active_users,
-        'vip_emails': vip_emails,
-        'top_recipients': top_recipients,
-        'total_users': total_users,
-        'vip_users': vip_users,
-        'week_start': week_ago,
-        'week_end': datetime.now().strftime('%Y-%m-%d')
+        "total_emails": total_emails,
+        "active_users": active_users,
+        "vip_emails": vip_emails,
+        "top_recipients": top_recipients,
+        "total_users": total_users,
+        "vip_users": vip_users,
+        "week_start": week_ago,
+        "week_end": now_utc.strftime("%Y-%m-%d"),
     }
+
 
 def generate_report_html(stats):
     """Generate HTML email report"""
     recipients_html = ""
-    for recipient, count in stats['top_recipients']:
-        recipients_html += f"<li>{recipient}: <b>{count}</b> emails</li>\n"
-    
+    for recipient, count in stats["top_recipients"]:
+        recipients_html += f"<li>{html_lib.escape(str(recipient))}: <b>{int(count)}</b> emails</li>\n"
+
     if not recipients_html:
         recipients_html = "<li>Aucun destinataire cette semaine</li>"
-    
-    html = f"""
+
+    return f"""
     <!DOCTYPE html>
     <html>
     <head>
@@ -102,38 +103,38 @@ def generate_report_html(stats):
         <div class="container">
             <h1>📊 Rapport Hebdomadaire - Bot Mail Super</h1>
             <p>Période: <b>{stats['week_start']}</b> au <b>{stats['week_end']}</b></p>
-            
+
             <div class="stat-card">
                 <h3>📧 Emails Envoyés</h3>
                 <div class="number">{stats['total_emails']}</div>
             </div>
-            
+
             <div class="stat-card">
                 <h3>👥 Utilisateurs Actifs</h3>
                 <div class="number">{stats['active_users']}</div>
                 <p style="margin: 5px 0 0 0; color: #666;">Sur {stats['total_users']} utilisateurs totaux</p>
             </div>
-            
+
             <div class="stat-card">
                 <h3>⭐ Activité VIP</h3>
                 <div class="number">{stats['vip_emails']}</div>
                 <p style="margin: 5px 0 0 0; color: #666;">{stats['vip_users']} utilisateurs VIP</p>
             </div>
-            
+
             <h3 style="margin-top: 30px;">🎯 Top 5 Destinataires</h3>
             <ul>
                 {recipients_html}
             </ul>
-            
+
             <div class="footer">
                 Bot Mail Super - Rapport généré automatiquement<br>
-                {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}
+                {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC')}
             </div>
         </div>
     </body>
     </html>
     """
-    return html
+
 
 def send_weekly_report():
     """Generate and send weekly report"""
@@ -142,28 +143,39 @@ def send_weekly_report():
         html = generate_report_html(stats)
         subject = f"📊 Rapport Hebdomadaire - {stats['week_start']} au {stats['week_end']}"
         text_body = "Rapport hebdomadaire du Bot Mail Super"
-        
-        logger.info(f"📧 Sending weekly report via SMTP to {ADMIN_EMAIL}...")
+
+        logger.info("📧 Sending weekly report via SMTP...")
         msg = EmailMessage()
         msg["Subject"] = subject
         msg["From"] = EMAIL_SENDER
         msg["To"] = ADMIN_EMAIL
-        
-        msg.set_content(text_body)
-        msg.add_alternative(html, subtype='html')
-        
-        with smtplib.SMTP_SSL(SMTP_HOST, SMTP_PORT) as smtp:
-            smtp.login(EMAIL_SENDER, EMAIL_PASSWORD)
-            smtp.send_message(msg)
-        
-        print(f"✅ Weekly report sent via SMTP to {ADMIN_EMAIL}")
+
+        msg.set_content(text_body, charset="utf-8")
+        msg.add_alternative(html, subtype="html", charset="utf-8")
+
+        ssl_context = ssl.create_default_context()
+        if SMTP_PORT == 465:
+            with smtplib.SMTP_SSL(
+                SMTP_HOST, SMTP_PORT, timeout=SMTP_TIMEOUT, context=ssl_context
+            ) as smtp:
+                smtp.login(EMAIL_SENDER, EMAIL_PASSWORD)
+                smtp.send_message(msg)
+        else:
+            with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=SMTP_TIMEOUT) as smtp:
+                smtp.ehlo()
+                smtp.starttls(context=ssl_context)
+                smtp.ehlo()
+                smtp.login(EMAIL_SENDER, EMAIL_PASSWORD)
+                smtp.send_message(msg)
+
+        print("✅ Weekly report sent via SMTP")
         return True
-        
+
     except Exception as e:
         print(f"❌ Error sending weekly report: {e}")
         return False
 
+
 if __name__ == "__main__":
-    # Test report generation
     print("Generating test report...")
     send_weekly_report()

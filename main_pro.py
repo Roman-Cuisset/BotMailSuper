@@ -73,10 +73,20 @@ async def post_init(application):
             menu_button=MenuButtonWebApp(text="Ouvrir BotMailSuper", web_app=WebAppInfo(url=webapp_url))
         )
     
-    asyncio.create_task(scheduled_email_worker(application.bot))
-    asyncio.create_task(retention_worker())
+    application.bot_data["background_tasks"] = [
+        asyncio.create_task(scheduled_email_worker(application.bot)),
+        asyncio.create_task(retention_worker()),
+    ]
     
     print("🤖 Bot started and ready!")
+
+
+async def post_shutdown(application):
+    tasks = application.bot_data.get("background_tasks", [])
+    for task in tasks:
+        task.cancel()
+    if tasks:
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 def main():
     # Set console title for easier identification
@@ -94,7 +104,7 @@ def main():
     init_db()
     load_translations("locales")
 
-    app = ApplicationBuilder().token(TELEGRAM_TOKEN).post_init(post_init).build()
+    app = ApplicationBuilder().token(TELEGRAM_TOKEN).post_init(post_init).post_shutdown(post_shutdown).build()
 
     # User Commands
     app.add_handler(CommandHandler("start", start))

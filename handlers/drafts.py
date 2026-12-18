@@ -5,10 +5,13 @@ from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import ContextTypes
 from database.db import get_db
 from utils.i18n import tr
+import html as html_lib
 import json
+from handlers.user import ensure_user
 
 async def savedraft_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Save current message as draft"""
+    ensure_user(update.effective_user)
     user_id = update.effective_user.id
     
     if not context.args:
@@ -98,14 +101,18 @@ async def senddraft_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(f"❌ Brouillon '{draft_name}' introuvable.")
         return
     
-    # Load draft into context
+    # Load draft into context (reset stale delivery key and binary attachments)
+    context.user_data.pop("delivery_request_key", None)
     context.user_data["text"] = draft['body']
-    context.user_data["selected_email"] = draft['to_email']
     context.user_data["email_subject"] = draft['subject']
-    
-    # Show preview
-    from handlers.callbacks import send_preview
-    await send_preview(user_id, context)
+    context.user_data["attachments"] = []
+    if draft['to_email']:
+        context.user_data["selected_email"] = draft['to_email']
+        from handlers.callbacks import send_preview
+        await send_preview(user_id, context)
+    else:
+        from handlers.user import trigger_send_flow
+        await trigger_send_flow(user_id, draft['body'], [], context)
 
 async def deldraft_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Delete a draft"""
@@ -165,6 +172,7 @@ async def handle_draft_callback(query, context):
         if not draft:
             await query.edit_message_text("❌ Brouillon introuvable.")
             return
+        context.user_data.pop("delivery_request_key", None)
         context.user_data.update({
             "text": draft["body"],
             "email_subject": draft["subject"],
@@ -204,11 +212,11 @@ async def handle_draft_callback(query, context):
     ]
     
     await query.edit_message_text(
-        f"📧 **Brouillon : {draft_name}**\n\n"
-        f"**À :** {to}\n"
-        f"**Sujet :** {subject}\n"
-        f"**Message :** {body}\n\n"
-        f"_Créé le {created}_",
+        f"📧 <b>Brouillon : {html_lib.escape(str(draft_name))}</b>\n\n"
+        f"<b>À :</b> {html_lib.escape(str(to))}\n"
+        f"<b>Sujet :</b> {html_lib.escape(str(subject))}\n"
+        f"<b>Message :</b> {html_lib.escape(str(body))}\n\n"
+        f"<i>Créé le {html_lib.escape(str(created))}</i>",
         reply_markup=InlineKeyboardMarkup(keyboard),
-        parse_mode="Markdown"
+        parse_mode="HTML"
     )

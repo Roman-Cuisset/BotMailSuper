@@ -81,5 +81,11 @@
     "mystats_content": "📊 **Your Statistics**\n\n📬 Total: **{total}**\n📅 This month: **{this_month}**\n📈 Avg/day: **{avg_per_day}**\n\n🏆 **Top Recipients:**\n{top_recipients}",
     "please_select_destination": "📧 Please select destination:",
     "please_type_note": "📝 Please type your note:",
-    "please_enter_template_name": "💾 Please enter a name for this template:"
+    "please_enter_template_name": "💾 Please enter a name for this template:",
+    "scheduled_accepted": "✅ Your scheduled email was accepted by the SMTP server.",
+    "scheduled_failed": "❌ Your scheduled email failed to send.",
+    "scheduled_uncertain": "⚠️ A scheduled email was interrupted during SMTP handoff (uncertain state). It was not automatically resent to prevent duplicates.",
+    "delivery_already_handled": "ℹ️ This delivery has already been processed or is in an uncertain state. It will not be resent automatically.",
+    "delivery_in_progress": "ℹ️ This delivery is already in progress.",
+    "delivery_sending": "⏳ Sending…"
 }

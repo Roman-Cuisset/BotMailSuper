@@ -7,10 +7,13 @@ from telegram.ext import ContextTypes
 from database.db import get_db
 from utils.i18n import tr
 from utils.email_sender import log_action
+import html as html_lib
 from config import ADMIN_IDS
+from handlers.user import ensure_user
 
 async def savetemplate_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Save current message as email template"""
+    ensure_user(update.effective_user)
     user_id = update.effective_user.id
     log_action(f"💾 User {user_id} requested save template", user_id)
     
@@ -60,10 +63,10 @@ async def templates_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         template_list = []
         for t in templates:
             subject_preview = t['subject'][:30] + "..." if t['subject'] and len(t['subject']) > 30 else t['subject'] or "(no subject)"
-            template_list.append(f"📧 **{t['name']}**\n   _{subject_preview}_")
+            template_list.append(f"📧 <b>{html_lib.escape(str(t['name']))}</b>\n   <i>{html_lib.escape(str(subject_preview))}</i>")
         
         message = tr("template_list", str(user_id), templates="\n\n".join(template_list))
-        await update.message.reply_text(message, parse_mode="Markdown")
+        await update.message.reply_text(message, parse_mode="HTML")
     except Exception as e:
         await update.message.reply_text(tr("error_generic", str(user_id), error=str(e)))
 
@@ -90,18 +93,19 @@ async def usetemplate_command(update: Update, context: ContextTypes.DEFAULT_TYPE
             return
         
         # Store template content in user_data
+        context.user_data.pop("delivery_request_key", None)
         context.user_data["email_subject"] = template['subject']
         context.user_data["email_body"] = template['body']
         context.user_data["attachments"] = []
         
         # Show preview and ask for recipient
-        preview = f"**Subject:** {template['subject']}\n\n{template['body'][:200]}"
+        preview = f"<b>Subject:</b> {html_lib.escape(str(template['subject'] or ''))}\n\n{html_lib.escape(str(template['body'][:200]))}"
         if len(template['body']) > 200:
             preview += "..."
         
         await update.message.reply_text(
-            tr("template_loaded", str(user_id), name=template_name, preview=preview),
-            parse_mode="Markdown"
+            tr("template_loaded", str(user_id), name=html_lib.escape(str(template_name)), preview=preview),
+            parse_mode="HTML"
         )
         
         # Trigger send flow

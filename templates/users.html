@@ -55,8 +55,9 @@
                             {% endif %}
                         </td>
                         <td>
-                            <span class="text-muted" style="cursor:pointer;"
-                                onclick="editUser({{ user.user_id }}, '{{ user.note|default("", true)|e }}')"
+                            <span class="text-muted js-edit-user" style="cursor:pointer;"
+                                data-user-id="{{ user.user_id }}"
+                                data-note="{{ user.note|default('', true) }}"
                                 title="Click to edit">
                                 {{ user.note or '—' }}
                             </span>
@@ -99,8 +100,9 @@
                                 </form>
                                 {% endif %}
 
-                                <button class="action-btn action-btn--primary"
-                                    onclick="editUser({{ user.user_id }}, '{{ user.note|default("", true)|e }}')"
+                                <button type="button" class="action-btn action-btn--primary js-edit-user"
+                                    data-user-id="{{ user.user_id }}"
+                                    data-note="{{ user.note|default('', true) }}"
                                     title="Edit Note">
                                     <i class="fas fa-pen"></i>
                                 </button>
@@ -197,5 +199,8 @@
         document.getElementById('editUserNote').value = note;
         new bootstrap.Modal(document.getElementById('editNoteModal')).show();
     }
+    document.querySelectorAll('.js-edit-user').forEach((el) => {
+        el.addEventListener('click', () => editUser(el.dataset.userId, el.dataset.note || ''));
+    });
 </script>
 {% endblock %}

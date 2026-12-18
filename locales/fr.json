@@ -81,5 +81,11 @@
     "mystats_content": "📊 **Statistiques**\n\n📬 Total : **{total}**\n📅 Ce mois : **{this_month}**\n\n🏆 **Top :**\n{top_recipients}",
     "please_select_destination": "📧 Veuillez sélectionner la destination :",
     "please_type_note": "📝 Veuillez taper votre note :",
-    "please_enter_template_name": "💾 Veuillez entrer un nom pour ce modèle :"
+    "please_enter_template_name": "💾 Veuillez entrer un nom pour ce modèle :",
+    "scheduled_accepted": "✅ Votre e-mail programmé a été accepté par le serveur SMTP.",
+    "scheduled_failed": "❌ Votre e-mail programmé a échoué.",
+    "scheduled_uncertain": "⚠️ Un e-mail programmé a été interrompu pendant la transmission SMTP (état incertain). Il n'a pas été renvoyé automatiquement pour éviter un doublon.",
+    "delivery_already_handled": "ℹ️ Cet envoi a déjà été pris en compte ou est dans un état incertain. Il ne sera pas renvoyé automatiquement.",
+    "delivery_in_progress": "ℹ️ Cet envoi est déjà en cours.",
+    "delivery_sending": "⏳ Envoi en cours…"
 }
